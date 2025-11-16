@@ -3,10 +3,12 @@
 // by a MIT license that can be found in the LICENSE file.
 
 #include <iostream>
+#include <fstream>
+#include <sstream>
+#include <cstdint>
 
 #include "internal/r_index.hpp"
 #include "utils.hpp"
-#include "internal/r_index.hpp"
 
 using namespace ri;
 using namespace std;
@@ -31,7 +33,7 @@ void help(){
 	//cout << "                        BWT equal-letter run. O(r*T) words of space, O(occ(log(n/r)/T) + log(n/r))-time locate. "<<endl;
 	cout << "   -divsufsort          use divsufsort algorithm to build the BWT (fast, 7.5n Bytes of RAM). By default,"<<endl;
 	cout << "                        SE-SAIS is used (about 4 time slower than divsufsort, 4n Bytes of RAM)."<<endl;
-	cout << "   <input_file_name>    input text file." << endl;
+	cout << "   <input_file_name>    input file with space-separated integers." << endl;
 	exit(0);
 }
 
@@ -117,13 +119,58 @@ int main(int argc, char** argv){
 	string input;
 
 	{
-
+		// Helper function to remap bytes to avoid reserved characters 0x0 and 0x1
+		// Encoding scheme (prefix-free to ensure unambiguous decoding):
+		// - Bytes 0x0-0xFB: shift by 2 -> 0x2-0xFD (safe, single byte)
+		// - Byte 0xFC: encode as 0xFE 0x02 (escape + 0x02)
+		// - Byte 0xFD: encode as 0xFE 0x03 (escape + 0x03)
+		// - Byte 0xFE: encode as 0xFE 0x04 (escape + 0x04)
+		// - Byte 0xFF: encode as 0xFE 0x05 (escape + 0x05)
+		// Using 0xFE as escape byte ensures prefix-free encoding
+		// (0xFE only appears as start of escape sequences, never as shifted byte)
+		auto encode_byte = [](unsigned char b, std::string& out) -> void {
+			if (b <= 0xFB) {
+				// Shift by 2 to avoid 0x0 and 0x1
+				out += static_cast<char>(b + 2);
+			} else {
+				// Use 0xFE as escape byte, encode high bytes as escape sequences
+				out += static_cast<char>(0xFE);  // Escape marker
+				out += static_cast<char>(b - 0xFC + 2);  // Encode 0xFC->0x02, 0xFD->0x03, 0xFE->0x04, 0xFF->0x05
+			}
+		};
+		
 		std::ifstream fs(input_file);
+		
+		// Delimiter: use 0xFA 0xFA 0xFA 0xFA (all >= 0x2, safe)
+		// This is unlikely to appear in normal integer encodings
+		const char delimiter[4] = {static_cast<char>(0xFA), static_cast<char>(0xFA), 
+		                          static_cast<char>(0xFA), static_cast<char>(0xFA)};
+		
+		bool first = true;
+		
+		// Read entire file and parse space-separated integers
 		std::stringstream buffer;
 		buffer << fs.rdbuf();
-
-		input = buffer.str();
-
+		std::string file_content = buffer.str();
+		
+		std::stringstream ss(file_content);
+		std::string token;
+		
+		while (ss >> token) {
+			// Add delimiter before each integer (except the first)
+			if (!first) {
+				input.append(delimiter, 4);
+			}
+			first = false;
+			
+			// Parse 32-bit unsigned integer
+			uint32_t value = static_cast<uint32_t>(std::stoul(token));
+			// Encode each integer byte, avoiding reserved characters 0x0 and 0x1
+			encode_byte((value & 0xFF), input);
+			encode_byte(((value >> 8) & 0xFF), input);
+			encode_byte(((value >> 16) & 0xFF), input);
+			encode_byte(((value >> 24) & 0xFF), input);
+		}
 	}
 
 	string path = string(out_basename).append(".ri");

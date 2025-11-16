@@ -3,6 +3,10 @@
 // by a MIT license that can be found in the LICENSE file.
 
 #include <iostream>
+#include <fstream>
+#include <sstream>
+#include <cstdint>
+#include <vector>
 
 #include "internal/r_index.hpp"
 
@@ -22,7 +26,7 @@ void help(){
 	//cout << "   -h           use hybrid bitvectors instead of elias-fano in both RLBWT and predecessor structures. -h is required "<<endl;
 	//cout << "                if the index was built with -h options enabled."<<endl;
 	cout << "   <index>      index file (with extension .ri)" << endl;
-	cout << "   <patterns>   file in pizza&chili format containing the patterns." << endl;
+	cout << "   <patterns>   file with space-separated integers representing the pattern sequence." << endl;
 	exit(0);
 }
 
@@ -77,63 +81,83 @@ void count(std::ifstream& in, string patterns){
 	auto t2 = high_resolution_clock::now();
 
 	cout << "searching patterns ... " << endl;
+	
+	// Helper function to encode bytes the same way as ri-build.cpp
+	auto encode_byte = [](unsigned char b, std::string& out) -> void {
+		if (b <= 0xFB) {
+			// Shift by 2 to avoid 0x0 and 0x1
+			out += static_cast<char>(b + 2);
+		} else {
+			// Use 0xFE as escape byte, encode high bytes as escape sequences
+			out += static_cast<char>(0xFE);  // Escape marker
+			out += static_cast<char>(b - 0xFC + 2);  // Encode 0xFC->0x02, 0xFD->0x03, 0xFE->0x04, 0xFF->0x05
+		}
+	};
+	
+	// Delimiter: same as in ri-build.cpp
+	const char delimiter[4] = {static_cast<char>(0xFA), static_cast<char>(0xFA), 
+	                          static_cast<char>(0xFA), static_cast<char>(0xFA)};
+	
 	ifstream ifs(patterns);
-
-	//read header of the pizza&chilli input file
-	//header example:
-	//# number=7 length=10 file=genome.fasta forbidden=\n\t
-	string header;
-	std::getline(ifs, header);
-
-	ulint n = get_number_of_patterns(header);
-	ulint m = get_patterns_length(header);
-
-	uint last_perc = 0;
-
-	ulint occ_tot=0;
-
-	//extract patterns from file and search them in the index
-	for(ulint i=0;i<n;++i){
-
-		uint perc = (100*i)/n;
-		if(perc>last_perc){
-			cout << perc << "% done ..." << endl;
-			last_perc=perc;
-		}
-
-		string p = string();
-
-		for(ulint j=0;j<m;++j){
-			char c;
-			ifs.get(c);
-			p+=c;
-		}
-
-		occ_tot += idx.occ(p);
-
-	}
-
-	double occ_avg = (double)occ_tot / n;
-
-	cout << endl << occ_avg << " average occurrences per pattern" << endl;
-
+	
+	// Read entire file and parse space-separated integers
+	std::stringstream buffer;
+	buffer << ifs.rdbuf();
+	std::string file_content = buffer.str();
 	ifs.close();
-
+	
+	std::stringstream ss(file_content);
+	std::string token;
+	vector<uint32_t> pattern_integers;
+	
+	while (ss >> token) {
+		uint32_t value = static_cast<uint32_t>(std::stoul(token));
+		pattern_integers.push_back(value);
+	}
+	
+	if (pattern_integers.empty()) {
+		cout << "Error: no integers found in pattern file" << endl;
+		return;
+	}
+	
+	// Build the encoded pattern string
+	// Format: Encoded(int1) + Delimiter + Encoded(int2) + Delimiter + ... + Encoded(intN)
+	string p = string();
+	for (size_t i = 0; i < pattern_integers.size(); i++) {
+		if (i > 0) {
+			// Add delimiter between integers (same as in indexed string)
+			p.append(delimiter, 4);
+		}
+		
+		// Encode the integer
+		uint32_t value = pattern_integers[i];
+		encode_byte((value & 0xFF), p);
+		encode_byte(((value >> 8) & 0xFF), p);
+		encode_byte(((value >> 16) & 0xFF), p);
+		encode_byte(((value >> 24) & 0xFF), p);
+	}
+	
+	cout << "Pattern: ";
+	for (size_t i = 0; i < pattern_integers.size(); i++) {
+		if (i > 0) cout << " ";
+		cout << pattern_integers[i];
+	}
+	cout << endl;
+	cout << "Pattern length: " << pattern_integers.size() << " integers (" << p.size() << " bytes)" << endl;
+	
 	auto t3 = high_resolution_clock::now();
+	
+	ulint occ_tot = idx.occ(p);
+	
+	cout << "Number of occurrences: " << occ_tot << endl;
 
-	//printRSSstat();
+	auto t4 = high_resolution_clock::now();
 
 	uint64_t load = std::chrono::duration_cast<std::chrono::milliseconds>(t2 - t1).count();
 	cout << "Load time : " << load << " milliseconds" << endl;
 
-	uint64_t search = std::chrono::duration_cast<std::chrono::milliseconds>(t3 - t2).count();
-	cout << "number of patterns n = " << n << endl;
-	cout << "pattern length m = " << m << endl;
-	cout << "total number of occurrences  occ_t = " << occ_tot << endl;
-
-	cout << "Total time : " << search << " milliseconds" << endl;
-	cout << "Search time : " << (double)search/n << " milliseconds/pattern (total: " << n << " patterns)" << endl;
-	cout << "Search time : " << (double)search/occ_tot << " milliseconds/occurrence (total: " << occ_tot << " occurrences)" << endl;
+	uint64_t search = std::chrono::duration_cast<std::chrono::milliseconds>(t4 - t3).count();
+	cout << "Search time : " << search << " milliseconds" << endl;
 
 }
 

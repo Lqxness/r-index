@@ -3,6 +3,7 @@
 // by a MIT license that can be found in the LICENSE file.
 
 #include <iostream>
+#include <fstream>
 
 #include "internal/r_index.hpp"
 #include "internal/utils.hpp"
@@ -51,21 +52,34 @@ int main(int argc, char** argv){
 	while(ptr<argc-1)
 		parse_args(argv, argc, ptr);
 
+	std::ifstream in(argv[ptr]);
+	
+	if(!in.good()){
+		cout << "Error: cannot open index file " << argv[ptr] << endl;
+		exit(1);
+	}
+	
+	bool fast;
+	// Read the fast flag (written by ri-build.cpp)
+	in.read((char*)&fast,sizeof(fast));
+
 	if(hyb){
 
 		r_index<sparse_hyb_vector,rle_string_hyb> idx;
-		idx.load_from_file(argv[ptr]);
+		idx.load(in);
 		auto space = idx.print_space();
 		cout << "\nTOT space: " << space << " Bytes" <<endl;
 
 	}else{
 
 		r_index<> idx;
-		idx.load_from_file(argv[ptr]);
+		idx.load(in);
 		auto space = idx.print_space();
 		cout << "\nTOT space: " << space << " Bytes" <<endl;
 
 	}
+	
+	in.close();
 
 
 
